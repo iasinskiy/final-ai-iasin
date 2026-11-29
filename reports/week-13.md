@@ -40,3 +40,8 @@
 - Add an interactive CLI chat mode in `src/agent.py` with conversation history across turns.
 - Write unit and integration tests using `pytest` (`tests/test_tools.py`) covering valid lookups, missing orders, invalid inputs, and ticket persistence.
 - Complete final project documentation (`README.md`) and Week 14 summary report.
+
+## Important Commits
+
+- Commit hash: `3903a52`
+- Description: Implement core support tools, JSON tool schemas, and multi-turn tool-calling agent loop for Week 13.
