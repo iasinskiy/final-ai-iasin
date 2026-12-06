@@ -9,7 +9,7 @@
 
 ## Important Commits
 
-- Commit hash: *(will be updated after git push)*
+- Commit hash: 7dfefcb
 - Description: Add interactive CLI chat mode, pytest test suite, README documentation, and Week 14 progress report.
 
 ## Current Functionality
