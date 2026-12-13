@@ -1,23 +1,29 @@
 import argparse
+import json
 import os
+import time
+import urllib.error
+import urllib.request
 from typing import Any
 from dotenv import load_dotenv
-from openai import OpenAI
 
 from src.tools import TOOLS_SCHEMA, execute_tool
 
 load_dotenv()
 
+OPENROUTER_CHAT_URL = "https://openrouter.ai/api/v1/chat/completions"
+RETRYABLE_HTTP_CODES = {429, 500, 502, 503, 504}
+
 SYSTEM_PROMPT = """
 You are a helpful, polite, and accurate Smart Customer Support Agent for an e-commerce electronics store.
 
 Rules you MUST follow:
-1. NEVER guess or invent order statuses, tracking numbers, or store policies. Always use your tools (`get_order_status`, `search_faq`) to verify facts first.
+1. NEVER guess or invent order statuses, tracking numbers, ticket statuses, or store policies. Always use your tools (`get_order_status`, `search_faq`, `get_support_ticket`) to verify facts first.
 2. If an order is not found (`not_found`), politely inform the customer and ask them to verify their order ID (format ORD-XXXX).
 3. Escalate to a human agent using `create_support_ticket` when:
-   - The customer reports a damaged/defective item, missing package, or billing dispute.
-   - The request cannot be resolved by standard FAQ policies or the customer explicitly asks for a human representative.
-4. Always provide the generated `ticket_id` when you create a support ticket.
+  - The customer reports a damaged/defective item, missing package, or billing dispute.
+  - The request cannot be resolved by standard FAQ policies or the customer explicitly asks for a human representative.
+4. Always provide the generated `ticket_id` when you create a support ticket, and use `get_support_ticket` when a customer asks for updates on an existing ticket (format TKT-XXXX).
 5. Keep responses concise, empathetic, and clear.
 """
 
@@ -28,12 +34,9 @@ class SupportAgent:
         if not api_key:
             raise ValueError("OPENROUTER_API_KEY is not set in environment variables.")
 
+        self.api_key = api_key
         self.model = model or os.getenv("MODEL_NAME", "openai/gpt-4o-mini")
         self.max_iterations = max_iterations
-        self.client = OpenAI(
-            base_url="https://openrouter.ai/api/v1",
-            api_key=api_key,
-        )
         self.reset_history()
 
     def reset_history(self) -> None:
@@ -42,26 +45,91 @@ class SupportAgent:
             {"role": "system", "content": SYSTEM_PROMPT}
         ]
 
+    def _request_completion(
+        self,
+        messages: list[dict[str, Any]],
+        max_retries: int = 3,
+        base_delay: float = 0.5,
+    ) -> dict[str, Any]:
+        """Отправляет запрос к OpenRouter Chat Completions через urllib с ретраями."""
+        payload = json.dumps(
+            {
+                "model": self.model,
+                "messages": messages,
+                "tools": TOOLS_SCHEMA,
+                "tool_choice": "auto",
+                "temperature": 0.2,
+            }
+        ).encode("utf-8")
+
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+            "HTTP-Referer": "https://github.com/iasinskiy/final-ai-iasin",
+            "X-Title": "Smart Customer Support Agent",
+        }
+
+        for attempt in range(1, max_retries + 1):
+            req = urllib.request.Request(
+                OPENROUTER_CHAT_URL,
+                data=payload,
+                headers=headers,
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=60) as resp:
+                    raw_body = resp.read().decode("utf-8")
+                    return json.loads(raw_body)
+            except urllib.error.HTTPError as exc:
+                error_body = exc.read().decode("utf-8", errors="replace")
+                if exc.code in RETRYABLE_HTTP_CODES and attempt < max_retries:
+                    time.sleep(base_delay * attempt)
+                    continue
+                raise RuntimeError(
+                    f"OpenRouter API returned HTTP {exc.code}: {error_body}"
+                ) from exc
+            except urllib.error.URLError as exc:
+                if attempt < max_retries:
+                    time.sleep(base_delay * attempt)
+                    continue
+                raise RuntimeError(
+                    f"Network error while contacting OpenRouter API: {exc.reason}"
+                ) from exc
+            except json.JSONDecodeError as exc:
+                raise RuntimeError("Invalid JSON response received from OpenRouter API.") from exc
+
+        raise RuntimeError("Failed to get response from OpenRouter API.")
+
     def _run_loop(self, messages: list[dict[str, Any]], verbose: bool = False) -> str:
         """Выполняет цикл рассуждений и вызовов инструментов."""
         for _ in range(self.max_iterations):
-            response = self.client.chat.completions.create(
-                model=self.model,
-                messages=messages,
-                tools=TOOLS_SCHEMA,
-                tool_choice="auto",
-                temperature=0.2,
-            )
+            response = self._request_completion(messages)
+            choices = response.get("choices") or []
+            if not choices:
+                return "I'm sorry, I couldn't generate a response."
 
-            assistant_message = response.choices[0].message
-            messages.append(assistant_message.model_dump(exclude_none=True))
+            assistant_message: dict[str, Any] = choices[0].get("message") or {}
+            clean_message: dict[str, Any] = {
+                "role": assistant_message.get("role", "assistant"),
+            }
+            if assistant_message.get("content") is not None:
+                clean_message["content"] = assistant_message["content"]
 
-            if not assistant_message.tool_calls:
-                return assistant_message.content or "I'm sorry, I couldn't generate a response."
+            tool_calls = assistant_message.get("tool_calls") or []
+            if tool_calls:
+                clean_message["tool_calls"] = tool_calls
 
-            for tool_call in assistant_message.tool_calls:
-                fn_name = tool_call.function.name
-                fn_args = tool_call.function.arguments
+            messages.append(clean_message)
+
+            if not tool_calls:
+                content = assistant_message.get("content")
+                return content or "I'm sorry, I couldn't generate a response."
+
+            for tool_call in tool_calls:
+                call_id = tool_call.get("id", "")
+                fn_block = tool_call.get("function") or {}
+                fn_name = fn_block.get("name", "")
+                fn_args = fn_block.get("arguments", "{}")
 
                 if verbose:
                     print(f"  [Tool Call] {fn_name}({fn_args})")
@@ -74,7 +142,7 @@ class SupportAgent:
                 messages.append(
                     {
                         "role": "tool",
-                        "tool_call_id": tool_call.id,
+                        "tool_call_id": call_id,
                         "content": tool_output,
                     }
                 )

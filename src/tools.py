@@ -12,6 +12,7 @@ from src.schemas import (
     OrderStatusInput,
     SupportTicketInput,
     SupportTicketRecord,
+    SupportTicketStatusInput,
 )
 
 # Определяем пути к JSON-базам относительно корня проекта
@@ -157,12 +158,52 @@ def create_support_ticket(
     }
 
 
+def get_support_ticket(ticket_id: str) -> dict[str, Any]:
+    """Проверяет статус и детали существующего тикета поддержки по его ID."""
+    try:
+        validated = SupportTicketStatusInput(ticket_id=ticket_id)
+    except ValidationError as exc:
+        return {
+            "status": "error",
+            "error_type": "validation_error",
+            "message": exc.errors()[0]["msg"],
+        }
+
+    if not TICKETS_FILE.exists():
+        return {
+            "status": "not_found",
+            "ticket_id": validated.ticket_id,
+            "message": f"Support ticket {validated.ticket_id} was not found.",
+        }
+
+    with TICKETS_FILE.open("r", encoding="utf-8") as f:
+        try:
+            tickets = json.load(f)
+        except json.JSONDecodeError:
+            tickets = []
+
+    for raw_ticket in tickets:
+        if str(raw_ticket.get("ticket_id", "")).upper() == validated.ticket_id:
+            record = SupportTicketRecord(**raw_ticket)
+            return {
+                "status": "success",
+                "ticket": record.model_dump(),
+            }
+
+    return {
+        "status": "not_found",
+        "ticket_id": validated.ticket_id,
+        "message": f"Support ticket {validated.ticket_id} was not found.",
+    }
+
+
 # --- Диспетчер и OpenAI Tool Calling спецификация ---
 
 TOOL_REGISTRY = {
     "get_order_status": get_order_status,
     "search_faq": search_faq,
     "create_support_ticket": create_support_ticket,
+    "get_support_ticket": get_support_ticket,
 }
 
 TOOLS_SCHEMA = [
@@ -226,6 +267,23 @@ TOOLS_SCHEMA = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_support_ticket",
+            "description": "Look up an existing support ticket by ticket ID (e.g., TKT-1001 or TKT-A1B2C3) to check its current status, priority, and details.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "ticket_id": {
+                        "type": "string",
+                        "description": "Support ticket ID starting with TKT-, e.g. TKT-1001 or TKT-A1B2C3.",
+                    }
+                },
+                "required": ["ticket_id"],
+            },
+        },
+    },
 ]
 
 
@@ -242,5 +300,16 @@ def execute_tool(tool_name: str, raw_arguments: str) -> str:
             {"status": "error", "message": "Invalid JSON arguments provided by model."}
         )
 
-    result = tool_fn(**args)
+    if not isinstance(args, dict):
+        return json.dumps(
+            {"status": "error", "message": "Tool arguments must be a JSON object."}
+        )
+
+    try:
+        result = tool_fn(**args)
+    except TypeError as exc:
+        return json.dumps(
+            {"status": "error", "message": f"Invalid arguments for tool '{tool_name}': {exc}"}
+        )
+
     return json.dumps(result, ensure_ascii=False)

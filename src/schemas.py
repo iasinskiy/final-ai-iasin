@@ -51,6 +51,23 @@ class SupportTicketInput(BaseModel):
     )
 
 
+class SupportTicketStatusInput(BaseModel):
+    ticket_id: str = Field(
+        ...,
+        description="Support ticket identifier in format TKT-XXXX (e.g., TKT-1001)"
+    )
+
+    @field_validator("ticket_id")
+    @classmethod
+    def validate_ticket_id_format(cls, value: str) -> str:
+        cleaned = value.strip().upper()
+        if not re.match(r"^TKT-[A-Z0-9]{4,}$", cleaned):
+            raise ValueError(
+                f"Invalid ticket_id format '{value}'. Expected format like 'TKT-1001'."
+            )
+        return cleaned
+
+
 # --- Выходные схемы (структура данных БД и ответов инструментов) ---
 
 class OrderItem(BaseModel):

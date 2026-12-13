@@ -1,9 +1,24 @@
+import io
 import json
-from unittest.mock import MagicMock, patch
-import pytest
+import urllib.error
+from unittest.mock import patch
 
 import src.tools as tools
 from src.agent import SupportAgent
+
+
+class DummyResponse:
+    def __init__(self, payload: dict):
+        self._raw = json.dumps(payload).encode("utf-8")
+
+    def read(self) -> bytes:
+        return self._raw
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        return False
 
 
 def test_get_order_status_valid():
@@ -68,10 +83,48 @@ def test_create_support_ticket_persists_to_json(tmp_path, monkeypatch):
 def test_create_support_ticket_validation_error():
     result = tools.create_support_ticket(
         issue_description="short",
-        priority="urgent",  # недопустимый приоритет (разрешены low/medium/high)
+        priority="urgent",
     )
     assert result["status"] == "error"
     assert result["error_type"] == "validation_error"
+
+
+def test_get_support_ticket_found_and_normalized(tmp_path, monkeypatch):
+    temp_tickets_file = tmp_path / "tickets.json"
+    temp_tickets_file.write_text(
+        json.dumps(
+            [
+                {
+                    "ticket_id": "TKT-40CD14",
+                    "user_id": "GUEST",
+                    "issue_description": "Headphones from order ORD-1002 arrived broken.",
+                    "priority": "high",
+                    "status": "open",
+                    "created_at": "2026-11-29T15:12:51.210189",
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(tools, "TICKETS_FILE", temp_tickets_file)
+
+    result = tools.get_support_ticket("  tkt-40cd14 ")
+    assert result["status"] == "success"
+    assert result["ticket"]["ticket_id"] == "TKT-40CD14"
+    assert result["ticket"]["priority"] == "high"
+
+
+def test_get_support_ticket_not_found_and_invalid(tmp_path, monkeypatch):
+    temp_tickets_file = tmp_path / "tickets.json"
+    temp_tickets_file.write_text("[]", encoding="utf-8")
+    monkeypatch.setattr(tools, "TICKETS_FILE", temp_tickets_file)
+
+    missing = tools.get_support_ticket("TKT-9999")
+    assert missing["status"] == "not_found"
+
+    invalid = tools.get_support_ticket("BAD-ID")
+    assert invalid["status"] == "error"
+    assert invalid["error_type"] == "validation_error"
 
 
 def test_execute_tool_unknown_and_bad_json():
@@ -85,52 +138,78 @@ def test_execute_tool_unknown_and_bad_json():
 def test_agent_tool_calling_loop_mocked(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
 
-    # Шаг 1: LLM запрашивает вызов get_order_status("ORD-1001")
-    mock_tool_call = MagicMock()
-    mock_tool_call.id = "call_123"
-    mock_tool_call.function.name = "get_order_status"
-    mock_tool_call.function.arguments = '{"order_id": "ORD-1001"}'
+    first_response = DummyResponse(
+        {
+            "choices": [
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [
+                            {
+                                "id": "call_123",
+                                "type": "function",
+                                "function": {
+                                    "name": "get_order_status",
+                                    "arguments": '{"order_id": "ORD-1001"}',
+                                },
+                            }
+                        ],
+                    }
+                }
+            ]
+        }
+    )
 
-    first_msg = MagicMock()
-    first_msg.tool_calls = [mock_tool_call]
-    first_msg.model_dump.return_value = {
-        "role": "assistant",
-        "tool_calls": [
-            {
-                "id": "call_123",
-                "type": "function",
-                "function": {
-                    "name": "get_order_status",
-                    "arguments": '{"order_id": "ORD-1001"}',
-                },
-            }
-        ],
-    }
+    second_response = DummyResponse(
+        {
+            "choices": [
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": "Order ORD-1001 is shipped with tracking TRK-98451203.",
+                    }
+                }
+            ]
+        }
+    )
 
-    # Шаг 2: LLM возвращает финальный ответ на основе данных инструмента
-    second_msg = MagicMock()
-    second_msg.tool_calls = None
-    second_msg.content = "Order ORD-1001 is shipped with tracking TRK-98451203."
-    second_msg.model_dump.return_value = {
-        "role": "assistant",
-        "content": second_msg.content,
-    }
-
-    first_choice = MagicMock()
-    first_choice.message = first_msg
-    second_choice = MagicMock()
-    second_choice.message = second_msg
-
-    with patch("src.agent.OpenAI") as mock_openai_cls:
-        mock_client = mock_openai_cls.return_value
-        mock_client.chat.completions.create.side_effect = [
-            MagicMock(choices=[first_choice]),
-            MagicMock(choices=[second_choice]),
-        ]
-
+    with patch("urllib.request.urlopen", side_effect=[first_response, second_response]) as mock_urlopen:
         agent = SupportAgent(model="gpt-5.6-luna")
         answer = agent.ask("Where is ORD-1001?")
 
         assert "ORD-1001" in answer
         assert "TRK-98451203" in answer
-        assert mock_client.chat.completions.create.call_count == 2
+        assert mock_urlopen.call_count == 2
+
+
+def test_agent_retries_transient_http_error(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    monkeypatch.setattr("time.sleep", lambda _sec: None)
+
+    http_503 = urllib.error.HTTPError(
+        url="https://openrouter.ai/api/v1/chat/completions",
+        code=503,
+        msg="Service Unavailable",
+        hdrs=None,
+        fp=io.BytesIO(b'{"error":"temporary outage"}'),
+    )
+    ok_response = DummyResponse(
+        {
+            "choices": [
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": "Service recovered.",
+                    }
+                }
+            ]
+        }
+    )
+
+    with patch("urllib.request.urlopen", side_effect=[http_503, ok_response]) as mock_urlopen:
+        agent = SupportAgent(model="gpt-5.6-luna")
+        answer = agent.ask("Hello")
+
+        assert answer == "Service recovered."
+        assert mock_urlopen.call_count == 2
