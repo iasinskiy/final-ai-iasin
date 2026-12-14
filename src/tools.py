@@ -1,4 +1,5 @@
 import json
+import logging
 import re
 import uuid
 from pathlib import Path
@@ -15,12 +16,29 @@ from src.schemas import (
     SupportTicketStatusInput,
 )
 
-# Определяем пути к JSON-базам относительно корня проекта
+# Определяем пути к JSON-базам и логам относительно корня проекта
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BASE_DIR / "data"
 ORDERS_FILE = DATA_DIR / "orders.json"
 FAQ_FILE = DATA_DIR / "faq.json"
 TICKETS_FILE = DATA_DIR / "tickets.json"
+
+LOG_DIR = BASE_DIR / "logs"
+LOG_DIR.mkdir(parents=True, exist_ok=True)
+LOG_FILE = LOG_DIR / "tool_executions.log"
+
+logger = logging.getLogger("support_agent.tools")
+if not logger.handlers:
+    logger.setLevel(logging.INFO)
+    formatter = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s")
+
+    file_handler = logging.FileHandler(LOG_FILE, encoding="utf-8")
+    file_handler.setFormatter(formatter)
+    logger.addHandler(file_handler)
+
+    stream_handler = logging.StreamHandler()
+    stream_handler.setFormatter(formatter)
+    logger.addHandler(stream_handler)
 
 
 def get_order_status(order_id: str) -> dict[str, Any]:
@@ -288,28 +306,34 @@ TOOLS_SCHEMA = [
 
 
 def execute_tool(tool_name: str, raw_arguments: str) -> str:
-    """Безопасно парсит JSON-аргументы от LLM, запускает инструмент и возвращает JSON-строку."""
+    """Безопасно парсит JSON-аргументы от LLM, запускает инструмент, логирует выполнение и возвращает JSON-строку."""
+    logger.info("Tool call started: name=%s raw_arguments=%s", tool_name, raw_arguments)
+
     tool_fn = TOOL_REGISTRY.get(tool_name)
     if not tool_fn:
-        return json.dumps({"status": "error", "message": f"Unknown tool: {tool_name}"})
+        payload = {"status": "error", "message": f"Unknown tool: {tool_name}"}
+        logger.warning("Tool call failed: name=%s status=error reason=unknown_tool", tool_name)
+        return json.dumps(payload)
 
     try:
         args = json.loads(raw_arguments) if raw_arguments else {}
     except json.JSONDecodeError:
-        return json.dumps(
-            {"status": "error", "message": "Invalid JSON arguments provided by model."}
-        )
+        payload = {"status": "error", "message": "Invalid JSON arguments provided by model."}
+        logger.warning("Tool call failed: name=%s status=error reason=invalid_json", tool_name)
+        return json.dumps(payload)
 
     if not isinstance(args, dict):
-        return json.dumps(
-            {"status": "error", "message": "Tool arguments must be a JSON object."}
-        )
+        payload = {"status": "error", "message": "Tool arguments must be a JSON object."}
+        logger.warning("Tool call failed: name=%s status=error reason=non_dict_args", tool_name)
+        return json.dumps(payload)
 
     try:
         result = tool_fn(**args)
     except TypeError as exc:
-        return json.dumps(
-            {"status": "error", "message": f"Invalid arguments for tool '{tool_name}': {exc}"}
-        )
+        payload = {"status": "error", "message": f"Invalid arguments for tool '{tool_name}': {exc}"}
+        logger.warning("Tool call failed: name=%s status=error reason=type_error detail=%s", tool_name, exc)
+        return json.dumps(payload)
 
+    status = result.get("status", "unknown") if isinstance(result, dict) else "unknown"
+    logger.info("Tool call finished: name=%s status=%s", tool_name, status)
     return json.dumps(result, ensure_ascii=False)
