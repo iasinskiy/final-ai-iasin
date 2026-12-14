@@ -213,3 +213,79 @@ def test_agent_retries_transient_http_error(monkeypatch):
 
         assert answer == "Service recovered."
         assert mock_urlopen.call_count == 2
+
+
+def test_agent_multi_turn_chat_and_reset_history(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+
+    first_turn = DummyResponse(
+        {
+            "choices": [
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": "Order ORD-1001 is currently shipped.",
+                    }
+                }
+            ]
+        }
+    )
+    second_turn = DummyResponse(
+        {
+            "choices": [
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": "Its tracking number is TRK-98451203.",
+                    }
+                }
+            ]
+        }
+    )
+
+    with patch("urllib.request.urlopen", side_effect=[first_turn, second_turn]):
+        agent = SupportAgent(model="gpt-5.6-luna")
+        reply1 = agent.chat("Check order ORD-1001")
+        reply2 = agent.chat("What is the tracking number?")
+
+        assert "ORD-1001" in reply1
+        assert "TRK-98451203" in reply2
+        assert len(agent.history) == 5
+
+        agent.reset_history()
+        assert len(agent.history) == 1
+        assert agent.history[0]["role"] == "system"
+
+
+def test_agent_max_iterations_fallback(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+
+    always_tool_call = DummyResponse(
+        {
+            "choices": [
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [
+                            {
+                                "id": "call_loop",
+                                "type": "function",
+                                "function": {
+                                    "name": "get_order_status",
+                                    "arguments": '{"order_id": "ORD-1001"}',
+                                },
+                            }
+                        ],
+                    }
+                }
+            ]
+        }
+    )
+
+    with patch("urllib.request.urlopen", return_value=always_tool_call) as mock_urlopen:
+        agent = SupportAgent(model="gpt-5.6-luna", max_iterations=2)
+        reply = agent.ask("Keep checking ORD-1001")
+
+        assert "processing limit" in reply.lower()
+        assert mock_urlopen.call_count == 2
