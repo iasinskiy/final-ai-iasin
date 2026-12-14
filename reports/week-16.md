@@ -8,7 +8,7 @@
 
 ## Important Commits
 
-- Commit hash: *(will be updated after git push)*
+- Commit hash: 9fd878c
 - Description: Add multi-turn chat, history reset, and max-iterations tests plus Week 16 report.
 
 ## Current Functionality
