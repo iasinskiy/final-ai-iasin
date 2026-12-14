@@ -3,7 +3,7 @@
 ## Fork URL and Final Commit Hash
 
 - **Fork URL:** `https://github.com/iasinskiy/final-ai-iasin.git` 
-- **Final Commit Hash:** 5446a38
+- **Final Commit Hash:** 5e1b5c7
 
 ## Demonstrated Level and Functionality
 
@@ -58,8 +58,8 @@ Loop & Retry Guards: The agent loop is bounded by max_iterations with a fallback
 
 ## Research Paper and Presentation (A)
 
-Not applicable — this submission targets Level C, and the Level A research paper and presentation requirement was not claimed.TODO
+Not applicable — this submission targets Level C, and the Level A research paper and presentation requirement was not claimed.
 
 ## AI Assistance Disclosure
 
-TODOAI coding assistance was used during implementation, debugging, test authoring, and report writing; all code, tests, logs, and reports were reviewed and verified manually.
+AI coding assistance was used during implementation, debugging, test authoring, and report writing; all code, tests, logs, and reports were reviewed and verified manually.
