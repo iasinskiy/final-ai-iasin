@@ -8,7 +8,7 @@
 
 ## Important Commits
 
-- Commit hash: *(will be updated after git push)*
+- Commit hash: 06a21a9
 - Description: Finalize Week 17 report, verify documentation and test suite, and complete Level C submission.
 
 ## Current Functionality
