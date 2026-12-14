@@ -2,8 +2,8 @@
 
 ## Fork URL and Final Commit Hash
 
-- **Fork URL:** `https://github.com/darbe/final-ai-iasin` *(replace with your exact GitHub fork URL if different)*
-- **Final Commit Hash:** `*(will be updated after final git push)*`
+- **Fork URL:** `https://github.com/iasinskiy/final-ai-iasin.git` 
+- **Final Commit Hash:** 21e6647
 
 ## Demonstrated Level and Functionality
 
