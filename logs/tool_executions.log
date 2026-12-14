@@ -1,0 +1,10 @@
+2026-12-14 19:29:21,340 [INFO] Tool call started: name=non_existent_tool raw_arguments={}
+2026-12-14 19:29:21,340 [WARNING] Tool call failed: name=non_existent_tool status=error reason=unknown_tool
+2026-12-14 19:29:21,340 [INFO] Tool call started: name=get_order_status raw_arguments={bad_json
+2026-12-14 19:29:21,340 [WARNING] Tool call failed: name=get_order_status status=error reason=invalid_json
+2026-12-14 19:29:21,342 [INFO] Tool call started: name=get_order_status raw_arguments={"order_id": "ORD-1001"}
+2026-12-14 19:29:21,343 [INFO] Tool call finished: name=get_order_status status=success
+2026-12-14 19:29:21,347 [INFO] Tool call started: name=get_order_status raw_arguments={"order_id": "ORD-1001"}
+2026-12-14 19:29:21,347 [INFO] Tool call finished: name=get_order_status status=success
+2026-12-14 19:29:21,347 [INFO] Tool call started: name=get_order_status raw_arguments={"order_id": "ORD-1001"}
+2026-12-14 19:29:21,347 [INFO] Tool call finished: name=get_order_status status=success
